@@ -4,13 +4,14 @@ import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile,Response
 from fastapi.staticfiles import StaticFiles
 from groq import Groq
 from pydantic import BaseModel
 
 import db
 import rag
+import tts
 
 load_dotenv()
 db.init_db()
@@ -29,6 +30,9 @@ class ConversationIn(BaseModel):
 
 class MessageIn(BaseModel):
     text: str
+    
+class TTSIn(BaseModel):
+    text: str    
 
 
 @app.get("/api/documents")
@@ -126,6 +130,18 @@ def transcribe(audio: UploadFile = File(...)):
     )
     return {"text": result.text.strip()}
 
+
+
+
+
+
+@app.post("/api/tts")
+def text_to_speech(body: TTSIn):
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(400, "Text is empty")
+    audio = tts.synthesize(text)
+    return Response(content=audio, media_type="audio/wav")
 
 # Serve the frontend last so API routes take priority
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
