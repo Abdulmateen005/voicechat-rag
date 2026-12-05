@@ -141,6 +141,8 @@ def text_to_speech(body: TTSIn):
         audio = tts.synthesize(text)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except tts.VoiceLimitReached:
+        raise HTTPException(429, "Daily voice limit reached")
     return Response(content=audio, media_type="audio/wav")
 
 
