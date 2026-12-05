@@ -15,9 +15,8 @@
   #docs li.active { background: #e0ecff; }
   #docs li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #docs button { background: none; border: none; color: #888; cursor: pointer; }
-  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  header { padding: 14px 20px; background: #fff; border-bottom: 1px solid #ddd; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-  header .toggles { display: flex; gap: 14px; font-size: 14px; }
+  main { flex: 1; display: flex; flex-direction: column; }
+  header { padding: 14px 20px; background: #fff; border-bottom: 1px solid #ddd; display: flex; justify-content: space-between; align-items: center; }
   #chat { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
   .msg { max-width: 70%; padding: 10px 14px; border-radius: 14px; line-height: 1.4; white-space: pre-wrap; }
   .user { align-self: flex-end; background: #0a84ff; color: #fff; }
@@ -44,10 +43,7 @@
 <main>
   <header>
     <strong id="title">Select or upload a PDF</strong>
-    <div class="toggles">
-      <label><input type="checkbox" id="speak" checked> Speak replies</label>
-      <label><input type="checkbox" id="handsfree"> Hands-free</label>
-    </div>
+    <label><input type="checkbox" id="speak" checked> Speak replies</label>
   </header>
   <div id="chat"></div>
   <form id="form">
@@ -59,22 +55,7 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
-const handsFreeOn = () => $("#handsfree").checked;
-
-let docId = null, convId = null;
-
-// --- recording state ---
-let recorder = null, chunks = [], audioCtx = null, silenceTimer = null;
-let starting = false;
-
-// --- speech state ---
-let ttsQueue = [], ttsPlaying = false, currentAudio = null;
-let speakGen = 0;  // increases on every stop, so stale audio is ignored
-
-// --- barge-in monitor ---
-let monitor = null;
-
-// ---------- helpers ----------
+let docId = null, convId = null, recorder = null, chunks = [];
 
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
@@ -101,18 +82,6 @@ function addBubble(role, text) {
 function clearChat() {
   $("#chat").innerHTML = "";
 }
-
-function volumeOf(analyser, buf) {
-  analyser.getByteTimeDomainData(buf);
-  let sum = 0;
-  for (const v of buf) {
-    const x = (v - 128) / 128;
-    sum += x * x;
-  }
-  return Math.sqrt(sum / buf.length);
-}
-
-// ---------- documents and chats ----------
 
 async function loadDocs() {
   const docs = await api("/api/documents");
@@ -178,11 +147,8 @@ $("#file").onchange = async (e) => {
   e.target.value = "";
 };
 
-// ---------- asking questions ----------
-
 async function sendText(text) {
   if (!text || !convId) return;
-  stopSpeaking();
   addBubble("user", text);
   const pending = addBubble("assistant pending", "Thinking...");
   $("#input").value = "";
@@ -198,11 +164,16 @@ async function sendText(text) {
     speak(reply);
   } catch (err) {
     pending.textContent = `Error: ${err.message}`;
-    afterReply();
   } finally {
     setChatEnabled(true);
     $("#input").focus();
   }
+}
+
+function speak(text) {
+  if (!$("#speak").checked || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 }
 
 $("#form").onsubmit = (e) => {
@@ -210,198 +181,32 @@ $("#form").onsubmit = (e) => {
   sendText($("#input").value.trim());
 };
 
-// ---------- speech output (server-side TTS, sentence by sentence) ----------
-
-function splitSentences(text) {
-  const parts = (text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text])
-    .map((s) => s.trim()).filter(Boolean);
-  const out = [];
-  for (const p of parts) {
-    if (out.length && out[out.length - 1].length < 60) out[out.length - 1] += " " + p;
-    else out.push(p);
-  }
-  return out;
-}
-
-function stopSpeaking() {
-  speakGen++;
-  ttsQueue = [];
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.dispatchEvent(new Event("ended"));  // resolves the pending promise
-  }
-}
-
-function speak(text) {
-  stopSpeaking();
-  if (!$("#speak").checked) return afterReply();
-  ttsQueue = splitSentences(text);
-  playNext(speakGen);
-}
-
-async function playNext(gen) {
-  if (ttsPlaying) return;
-  ttsPlaying = true;
-  let url = null;
-  try {
-    while (ttsQueue.length && gen === speakGen) {
-      const piece = ttsQueue.shift();
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: piece }),
-      });
-      if (!res.ok) throw new Error(res.statusText);
-      if (gen !== speakGen) break;  // interrupted while downloading
-
-      url = URL.createObjectURL(await res.blob());
-      currentAudio = new Audio(url);
-      await new Promise((resolve, reject) => {
-        currentAudio.onended = resolve;
-        currentAudio.onerror = reject;
-        currentAudio.play().catch(reject);
-      });
-      URL.revokeObjectURL(url);
-      url = null;
-      currentAudio = null;
-    }
-  } catch (err) {
-    console.error("Speech error:", err);
-    ttsQueue = [];
-  } finally {
-    if (url) URL.revokeObjectURL(url);
-    currentAudio = null;
-    ttsPlaying = false;
-    if (gen === speakGen) afterReply();
-    else if (ttsQueue.length) playNext(speakGen);  // a new reply arrived during the stop
-  }
-}
-
-function afterReply() {
-  if (handsFreeOn() && !(recorder && recorder.state === "recording")) startRecording();
-}
-
-// ---------- speech input (auto-stop on silence) ----------
-
-function stopRecording() {
-  if (recorder && recorder.state === "recording") recorder.stop();
-}
-
-async function startRecording() {
-  if (starting || (recorder && recorder.state === "recording")) return;
-  stopSpeaking();
-  starting = true;
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-    });
-  } catch (err) {
-    starting = false;
-    addBubble("assistant", `Microphone error: ${err.message}`);
+$("#mic").onclick = async () => {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
     return;
   }
-  starting = false;
-
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   chunks = [];
   recorder = new MediaRecorder(stream);
   recorder.ondataavailable = (e) => chunks.push(e.data);
-
-  audioCtx = new AudioContext();
-  const analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 2048;
-  audioCtx.createMediaStreamSource(stream).connect(analyser);
-  const buf = new Uint8Array(analyser.fftSize);
-  let heardSpeech = false, silentSince = null;
-  const startedAt = Date.now();
-
-  silenceTimer = setInterval(() => {
-    const volume = volumeOf(analyser, buf);
-    const now = Date.now();
-    if (volume > 0.02) {
-      heardSpeech = true;
-      silentSince = null;
-    } else if (heardSpeech) {
-      silentSince ??= now;
-      if (now - silentSince > 1200) stopRecording();  // 1.2 s of quiet ends the turn
-    }
-    if (now - startedAt > 20000) stopRecording();     // hard limit of 20 s
-  }, 100);
-
   recorder.onstop = async () => {
-    clearInterval(silenceTimer);
-    audioCtx.close();
     stream.getTracks().forEach((t) => t.stop());
     $("#mic").classList.remove("recording");
     $("#mic").title = "Record";
-
     const blob = new Blob(chunks, { type: recorder.mimeType });
     const fd = new FormData();
     fd.append("audio", blob, "speech.webm");
     try {
       const { text } = await api("/api/transcribe", { method: "POST", body: fd });
       if (text) sendText(text);
-      else afterReply();  // heard nothing, keep listening in hands-free mode
     } catch (err) {
       addBubble("assistant", `Transcription error: ${err.message}`);
-      afterReply();
     }
   };
-
   recorder.start();
   $("#mic").classList.add("recording");
   $("#mic").title = "Stop";
-}
-
-$("#mic").onclick = () => {
-  if (recorder && recorder.state === "recording") stopRecording();
-  else startRecording();
-};
-
-// ---------- barge-in (interrupt the reply by speaking) ----------
-
-async function startMonitor() {
-  if (monitor) return;
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
-  });
-  const ctx = new AudioContext();
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 2048;
-  ctx.createMediaStreamSource(stream).connect(analyser);
-  const buf = new Uint8Array(analyser.fftSize);
-  let loudFor = 0;
-
-  const timer = setInterval(() => {
-    const replying = ttsPlaying || ttsQueue.length > 0;
-    if (!replying) { loudFor = 0; return; }
-    loudFor = volumeOf(analyser, buf) > 0.08 ? loudFor + 100 : 0;
-    if (loudFor >= 300) {  // about 0.3 s of loud speech interrupts the reply
-      loudFor = 0;
-      stopSpeaking();
-      startRecording();
-    }
-  }, 100);
-
-  monitor = { stream, ctx, timer };
-}
-
-function stopMonitor() {
-  if (!monitor) return;
-  clearInterval(monitor.timer);
-  monitor.stream.getTracks().forEach((t) => t.stop());
-  monitor.ctx.close();
-  monitor = null;
-}
-
-$("#handsfree").onchange = () => {
-  if (handsFreeOn()) {
-    startMonitor();
-    if (!ttsPlaying && !ttsQueue.length) startRecording();
-  } else {
-    stopMonitor();
-    stopSpeaking();
-  }
 };
 
 loadDocs();
