@@ -125,7 +125,13 @@ p { margin: 0; text-wrap: pretty; }
 .sidebar .skeleton { width: 100%; }
 
 .error { margin: 0 var(--space-300) var(--space-100); color: var(--danger); }
-
+.notice {
+  margin: 0 var(--space-300) var(--space-100);
+  padding: var(--space-75) var(--space-100);
+  border-radius: var(--radius-lg);
+  background: #fff4e5;
+  color: #7a4b00;
+}
 /* Composer */
 .composer {
   display: flex; align-items: center; gap: var(--space-100);
@@ -187,6 +193,7 @@ p { margin: 0; text-wrap: pretty; }
   .bubble { max-width: 88%; }
   .composer { padding: var(--space-200); }
   .error { margin: 0 var(--space-200) var(--space-100); }
+  .notice { margin: 0 var(--space-200) var(--space-100); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -18,11 +18,15 @@ export default function App() {
   const [asking, setAsking] = useState(false);
   const [recording, setRecording] = useState(false);
   const [speakOn, setSpeakOn] = useState(true);
+  const [voiceLimit, setVoiceLimit] = useState(false);
   const [error, setError] = useState("");
 
   const speakerRef = useRef(null);
   const recorderRef = useRef(null);
-  if (!speakerRef.current) speakerRef.current = new Speaker();
+  if (!speakerRef.current) speakerRef.current = new Speaker({
+    onLimit: () => setVoiceLimit(true),
+    onRecover: () => setVoiceLimit(false),
+  });
   if (!recorderRef.current) recorderRef.current = createRecorder();
   const speaker = speakerRef.current;
   const recorder = recorderRef.current;
@@ -160,6 +164,12 @@ export default function App() {
         </header>
 
         <ChatPanel doc={doc} messages={messages} />
+
+        {voiceLimit && (
+          <p className="notice body-6" role="status">
+            Daily voice limit reached. Replies are read in your browser's voice until it resets.
+          </p>
+        )}
 
         {error && <p className="error body-6" role="alert">{error}</p>}
 

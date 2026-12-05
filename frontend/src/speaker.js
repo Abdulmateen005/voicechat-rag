@@ -34,13 +34,17 @@ export function splitChunks(text) {
 
 // Plays replies sentence by sentence. The next piece downloads while the current one plays.
 export class Speaker {
-  constructor() {
+  constructor(handlers = {}) {
     this.enabled = true;
     this.gen = 0;          // increases on every stop, so stale work is dropped
     this.queue = [];
     this.running = false;
     this.audio = null;
     this.cancelCurrent = null;  // resolves whatever is playing right now
+    this.serverVoiceOffUntil = 0;  // time until which server voice is skipped after a limit error
+    this.limited = false;
+    this.onLimit = handlers.onLimit;      // called once when the daily limit is hit
+    this.onRecover = handlers.onRecover;  // called when the server voice works again
   }
 
   speak(text) {
@@ -82,19 +86,34 @@ export class Speaker {
     }
   }
 
-  fetchPiece(text) {
+     fetchPiece(text) {
+    if (Date.now() < this.serverVoiceOffUntil) {
+      return Promise.resolve({ text, error: new Error("Server voice paused") });
+    }
     return fetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
     })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`TTS ${res.status}`);
+        if (!res.ok) {
+          if (res.status === 429) {
+            this.serverVoiceOffUntil = Date.now() + 10 * 60 * 1000;
+            if (!this.limited) {
+              this.limited = true;
+              this.onLimit?.();
+            }
+          }
+          throw new Error(`TTS ${res.status}`);
+        }
+        if (this.limited) {
+          this.limited = false;
+          this.onRecover?.();
+        }
         return { text, blob: await res.blob() };
       })
       .catch((error) => ({ text, error }));
   }
-
   async playItem(item) {
     if (!item.error) {
       const ok = await this.playAudio(URL.createObjectURL(item.blob));
