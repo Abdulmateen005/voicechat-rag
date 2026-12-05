@@ -226,37 +226,53 @@ async function playQueue(gen) {
   if (ttsBusy) return;
   ttsBusy = true;
   try {
-    while (ttsQueue.length && gen === speakGen) {
-      const piece = ttsQueue.shift();
-      await playPiece(piece, gen);
+    let pending = ttsQueue.length ? prefetchPiece(ttsQueue.shift()) : null;
+    while (pending && gen === speakGen) {
+      const item = await pending;
+      if (gen !== speakGen) break;
+      pending = ttsQueue.length ? prefetchPiece(ttsQueue.shift()) : null;
+      await playItem(item, gen);
     }
   } finally {
     ttsBusy = false;
+    if (ttsQueue.length) playQueue(speakGen);
   }
 }
 
-async function playPiece(piece, gen) {
-  try {
-    const res = await fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: piece }),
-    });
-    if (!res.ok) throw new Error(`TTS ${res.status}`);
-    const blob = await res.blob();
-    if (gen !== speakGen) return;
-    await playAudio(URL.createObjectURL(blob), gen);
-  } catch (err) {
-    // Server voice failed: fall back to the browser's built-in voice
-    console.warn("Using browser voice:", err.message);
-    if (gen !== speakGen || !window.speechSynthesis) return;
-    await new Promise((resolve) => {
-      const u = new SpeechSynthesisUtterance(piece);
-      u.onend = resolve;
-      u.onerror = resolve;
-      speechSynthesis.speak(u);
-    });
+function prefetchPiece(text) {
+  return fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  })
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`TTS ${res.status}`);
+      return { text, blob: await res.blob() };
+    })
+    .catch((error) => ({ text, error }));
+}
+
+async function playItem(item, gen) {
+  if (item.error) {
+    console.warn("Using browser voice:", item.error.message);
+    return speakWithBrowser(item.text, gen);
   }
+  try {
+    await playAudio(URL.createObjectURL(item.blob), gen);
+  } catch (error) {
+    console.warn("Playback failed, using browser voice:", error.message);
+    return speakWithBrowser(item.text, gen);
+  }
+}
+
+function speakWithBrowser(text, gen) {
+  if (gen !== speakGen || !window.speechSynthesis) return Promise.resolve();
+  return new Promise((resolve) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onend = resolve;
+    utterance.onerror = resolve;
+    speechSynthesis.speak(utterance);
+  });
 }
 
 function playAudio(url, gen) {
