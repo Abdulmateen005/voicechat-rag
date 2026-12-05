@@ -5,3 +5,4 @@ backend/data/
 backend/.env
 .env
 *.log
+frontend/node_modules/
