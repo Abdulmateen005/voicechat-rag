@@ -137,7 +137,10 @@ def text_to_speech(body: TTSIn):
     text = body.text.strip()
     if not text:
         raise HTTPException(400, "Text is empty")
-    audio = tts.synthesize(text)
+    try:
+        audio = tts.synthesize(text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return Response(content=audio, media_type="audio/wav")
 
 
