@@ -1,4 +1,4 @@
-const MAX_PIECE = 180;  // characters per speech request
+const MAX_PIECE = 1000;  // characters per speech request
 
 // Split into sentences, then pack them into pieces under MAX_PIECE characters
 export function splitChunks(text) {
