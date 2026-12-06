@@ -12,11 +12,11 @@ from pydantic import BaseModel
 import db
 import rag
 import tts
-
+from config import DATA_DIR
 load_dotenv()
 db.init_db()
 
-UPLOAD_DIR = Path("data/uploads")
+UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 

@@ -2,7 +2,9 @@ import os
 import sqlite3
 from contextlib import contextmanager
 
-DB_PATH = "data/app.db"
+from config import DATA_DIR
+
+DB_PATH = str(DATA_DIR / "app.db")
 
 
 @contextmanager

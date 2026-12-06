@@ -12,6 +12,7 @@ from langchain_groq import ChatGroq
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from config import DATA_DIR
 
 MAX_HISTORY = 6
 TOP_K = 4
@@ -63,7 +64,7 @@ REWRITE_PROMPT = (
     "If the question is already clear on its own, return it unchanged. "
     "Output only the rewritten question on a single line."
 )
-chroma_client = chromadb.PersistentClient(path="data/chroma")
+chroma_client = chromadb.PersistentClient(path=str(DATA_DIR / "chroma"))
 
 SYSTEM = (
     "You answer questions about one uploaded document, using only the document context below. "
