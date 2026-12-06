@@ -53,6 +53,16 @@ class ChromaEmbeddings(Embeddings):
 
 embeddings = ChromaEmbeddings()
 llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0)
+REWRITE_MODEL = "openai/gpt-oss-20b"  # smaller and faster model; used only for rewriting
+rewriter = ChatGroq(model=REWRITE_MODEL, temperature=0)
+
+REWRITE_PROMPT = (
+    "Rewrite the user's latest question so it can be understood without the chat history. "
+    "Replace pronouns and vague references like it, that, this, them, explain more, or why "
+    "using the history. Do not answer the question. Do not add facts that are not in the history. "
+    "If the question is already clear on its own, return it unchanged. "
+    "Output only the rewritten question on a single line."
+)
 chroma_client = chromadb.PersistentClient(path="data/chroma")
 
 SYSTEM = (
@@ -67,6 +77,8 @@ SYSTEM = (
     "Don't use markdown, lists, or emojis, since replies are read aloud."
     "5. Questions asking what the document is about, or asking for a summary of it, are questions "
     "about the document. Answer them from the context. "
+    "6. The latest message may be a short follow up. Use the chat history to understand what it "
+    "refers to, but still answer only from the document context. "
 )
 
 _bm25_cache = {}  # doc_id -> BM25Retriever, built once per document
@@ -150,21 +162,51 @@ def hybrid_search(doc_id, question, k=TOP_K):
     best = sorted(scores, key=scores.get, reverse=True)[:k]
     return [by_text[key] for key in best], best_distance
 
+def _history_text(history, limit=4):
+    lines = []
+    for m in history[-limit:]:
+        who = "User" if m["role"] == "user" else "Assistant"
+        lines.append(f"{who}: {m['content'][:300]}")
+    return "\n".join(lines)
+
+
+def standalone_question(question, history):
+    """Rewrite a follow up into a full question. Falls back to the original on any problem."""
+    if not history:
+        return question  # first question in the chat: nothing to resolve
+    try:
+        out = rewriter.invoke([
+            SystemMessage(content=REWRITE_PROMPT),
+            HumanMessage(content=(
+                f"Chat history:\n{_history_text(history)}\n\n"
+                f"Latest question: {question}\n\nStandalone question:"
+            )),
+        ]).content
+    except Exception as e:
+        print(f"[rag] rewrite failed: {e}")
+        return question
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    rewritten = lines[0].strip("\"'") if lines else ""
+    if not rewritten or len(rewritten) > 300:
+        return question
+    return rewritten
 
 def answer(doc_id, question, history):
-    docs, best_distance = hybrid_search(doc_id, question)
-    overview = is_overview(question)
-    print(f"[rag] best distance {best_distance}, overview={overview} for: {question!r}")
+    search_q = standalone_question(question, history)
+    if search_q != question:
+        print(f"[rag] rewrote {question!r} -> {search_q!r}")
+
+    docs, best_distance = hybrid_search(doc_id, search_q)
+    overview = is_overview(search_q)
+    print(f"[rag] best distance {best_distance}, overview={overview} for: {search_q!r}")
 
     if overview:
-        # Overview chunks first, then any chunks the search found, without duplicates
         first = overview_chunks(doc_id)
         seen = {d.page_content for d in first}
         docs = first + [d for d in docs if d.page_content not in seen]
         if not docs:
             return REFUSAL
     elif not docs or best_distance is None or best_distance > MAX_DISTANCE:
-        # Nothing in the document is close to the question: refuse without calling the LLM
         return REFUSAL
 
     context = "\n\n".join(d.page_content for d in docs)
