@@ -1,5 +1,7 @@
 import { useRef } from "react";
-import { FilePdf, Plus, X } from "@phosphor-icons/react";
+import { FileText, Plus, X } from "@phosphor-icons/react";
+
+const ACCEPTED = ".pdf,.docx,.txt,.md";
 
 export default function Sidebar({ docs, activeId, upload, onUpload, onOpen, onDelete }) {
   const fileInput = useRef(null);
@@ -20,9 +22,10 @@ export default function Sidebar({ docs, activeId, upload, onUpload, onOpen, onDe
         onClick={() => fileInput.current.click()}
         disabled={upload.busy}
       >
-        <Plus size={16} weight="bold" /> Upload PDF
+        <Plus size={16} weight="bold" /> Upload file
       </button>
-      <input ref={fileInput} type="file" accept="application/pdf" hidden onChange={handleFile} />
+      <input ref={fileInput} type="file" accept={ACCEPTED} hidden onChange={handleFile} />
+      <p className="caption-5 muted">PDF, DOCX, TXT, or MD</p>
 
       {upload.message && <p className="caption-1 muted" role="status">{upload.message}</p>}
 
@@ -33,7 +36,7 @@ export default function Sidebar({ docs, activeId, upload, onUpload, onOpen, onDe
       )}
 
       {docs?.length === 0 && (
-        <p className="body-6 muted">No documents yet. Upload a text based PDF to begin.</p>
+        <p className="body-6 muted">No documents yet. Upload a file to begin.</p>
       )}
 
       {docs?.length > 0 && (
@@ -46,7 +49,7 @@ export default function Sidebar({ docs, activeId, upload, onUpload, onOpen, onDe
                 onClick={() => onOpen(d)}
                 aria-current={d.id === activeId ? "true" : undefined}
               >
-                <FilePdf size={20} aria-hidden="true" />
+                <FileText size={20} aria-hidden="true" />
                 <span className="doc-text">
                   <span className="body-5 truncate">{d.filename}</span>
                   <span className="caption-5 muted">{d.chunk_count} chunks</span>

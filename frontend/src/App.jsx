@@ -72,7 +72,7 @@ export default function App() {
       await loadDocs();
       await openDoc(d);
     } catch (e) {
-      setUpload({ busy: false, message: `Upload failed. ${e.message}. Try a text based PDF.` });
+       setUpload({ busy: false, message: `Upload failed. ${e.message}` });
     }
   }
 
@@ -152,7 +152,7 @@ export default function App() {
       />
       <main className="workspace" id="workspace">
         <header className="workspace-header">
-          <h1 className="heading-6 truncate">{doc ? doc.filename : "Upload a PDF to start"}</h1>
+          <h1 className="heading-6 truncate">{doc ? doc.filename : "Upload a document to start"}</h1>
           <label className="toggle body-6">
             <input
               type="checkbox"

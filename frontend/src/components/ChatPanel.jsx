@@ -12,7 +12,7 @@ export default function ChatPanel({ doc, messages }) {
       <section className="empty-state">
         <h2 className="heading-5">Ready when you are</h2>
         <p className="body-3 muted">
-          Upload a PDF from the sidebar. Then ask a question by typing or with the microphone,
+          Upload a document from the sidebar. Then ask a question by typing or with the microphone,
           and the answer comes back as text and speech.
         </p>
       </section>
