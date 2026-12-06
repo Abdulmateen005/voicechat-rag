@@ -9,16 +9,18 @@ from fastapi.staticfiles import StaticFiles
 from groq import Groq
 from pydantic import BaseModel
 
+from config import DATA_DIR
 import db
 import rag
 import tts
-from config import DATA_DIR
+
 load_dotenv()
 db.init_db()
 
 UPLOAD_DIR = DATA_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+MAX_UPLOAD_MB = 20
 
 app = FastAPI(title="Voice RAG")
 stt = Groq()  # reads GROQ_API_KEY from the environment
@@ -43,25 +45,44 @@ def list_documents():
 
 @app.post("/api/documents")
 def upload_document(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(400, "Only PDF files are supported")
+    name = file.filename or ""
+    ext = Path(name).suffix.lower()
+    if ext == ".doc":
+        raise HTTPException(
+            400, "Old .doc files are not supported. Open it in Word, save as .docx, and upload again."
+        )
+    if ext not in rag.SUPPORTED:
+        raise HTTPException(400, "Supported files are PDF, DOCX, TXT, and MD.")
 
-    path = UPLOAD_DIR / f"{uuid.uuid4().hex}.pdf"
+    path = UPLOAD_DIR / f"{uuid.uuid4().hex}{ext}"
     with open(path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
-    doc_id = db.execute(
-        "INSERT INTO documents (filename, path) VALUES (?, ?)", (file.filename, str(path))
-    )
-    try:
-        chunks = rag.index_pdf(str(path), doc_id)
-    except Exception as e:
-        db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+    if path.stat().st_size > MAX_UPLOAD_MB * 1024 * 1024:
         os.remove(path)
-        raise HTTPException(500, f"Failed to index PDF: {e}")
+        raise HTTPException(400, f"File is larger than {MAX_UPLOAD_MB} MB. Upload a smaller file.")
+
+    doc_id = db.execute(
+        "INSERT INTO documents (filename, path) VALUES (?, ?)", (name, str(path))
+    )
+
+    def undo():
+        rag.delete_index(doc_id)
+        db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        if path.exists():
+            os.remove(path)
+
+    try:
+        chunks = rag.index_file(str(path), name, doc_id)
+    except ValueError as e:
+        undo()
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        undo()
+        raise HTTPException(500, f"Failed to index the file: {e}")
 
     db.execute("UPDATE documents SET chunk_count = ? WHERE id = ?", (chunks, doc_id))
-    return {"id": doc_id, "filename": file.filename, "chunk_count": chunks}
+    return {"id": doc_id, "filename": name, "chunk_count": chunks}
 
 
 @app.delete("/api/documents/{doc_id}")
